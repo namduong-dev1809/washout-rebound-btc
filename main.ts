@@ -59,6 +59,7 @@ await runBars({
     const dev = c / ema - 1;
     variance = (1 - alpha) * variance + alpha * dev * dev;
     ema += alpha * (c - ema);
+    const z = dev / (Math.sqrt(variance) || 1e-9);
     const rising = c > prev;
     prev = c;
 
@@ -68,7 +69,6 @@ await runBars({
     if (probed) return [];
     if (held !== undefined) {
       barsIn++;
-      const z = dev / (Math.sqrt(variance) || 1e-9);
       const stopped = c <= entryPx * (1 - STOP);
       if (stopped) coolUntil = bars + COOLDOWN;
       if (stopped || z >= Z_OUT || barsIn >= HOLD) {
@@ -82,7 +82,6 @@ await runBars({
     }
     if (bars <= N || bars < coolUntil || entries >= MAX_ENTRIES) return [];
     if (Number(state.equity) < KILL * Number(start)) return [];
-    const z = dev / (Math.sqrt(variance) || 1e-9);
     if (z >= -Z_IN || !rising) return [];
     const spend = (state.equity * SIZE_BPS) / 10_000n;
     const notional = spend < state.cash ? spend : state.cash;
