@@ -2,11 +2,12 @@
 //
 // Signal: z = (close / EMA - 1) / EW stdev of that same deviation, both over N = 120 one-minute bars.
 // It buys only a 3-sigma washout (z < -3) that has started to bounce (close above the previous close),
-// and sells when z is back to 0 (the mean), after HOLD bars, or on a hard stop. Round numbers on
-// purpose: on 12 recorded days most windows see no such washout, and a bot that trades less pays less
-// of the ~26 bps a round trip costs.
+// and then lets the rebound run: a 1.2% hard stop from the fill, and once the close is 1% over the
+// fill a 1.5% trailing stop from the peak; otherwise it holds to the end. Round numbers on purpose:
+// on 12 recorded days most windows see no such washout, and a bot that trades less pays less of the
+// ~26 bps a round trip costs.
 //
-// Risk: half the equity per entry, a 1.5% stop from the fill price, a cooldown after a stop, at most
+// Risk: half the equity per entry, a cooldown after a stop, at most
 // MAX_ENTRIES entries, and a kill switch that stops new entries once equity falls 1.5% under the
 // start. If the window produced no fill by bar PROBE_AT, one small probe buy (held to the end) makes
 // sure the bot has the one trade the guardrails ask for.
@@ -17,9 +18,9 @@ import { runBars } from './vendor/makefun-bars.ts';
 
 const N = 120;
 const Z_IN = 3;
-const Z_OUT = 0;
-const STOP = 0.015;
-const HOLD = 240;
+const STOP = 0.012;
+const ARM = 0.01; // the trailing stop arms once the close is this far over the fill
+const TRAIL = 0.015;
 const COOLDOWN = N / 2;
 const SIZE_BPS = 5_000n; // half the equity per entry
 const MAX_ENTRIES = 4;
@@ -34,7 +35,7 @@ let variance = 0;
 let prev = 0;
 let bars = 0;
 let entryPx = 0; // fill price of the open position, at the symbol's price scale
-let barsIn = 0;
+let peak = 0;
 let coolUntil = 0;
 let entries = 0;
 let filled = false;
@@ -68,10 +69,10 @@ await runBars({
     const elapsed = Math.round((batch.t - state.hello.first_close_ms) / 60_000);
     if (probed) return [];
     if (held !== undefined) {
-      barsIn++;
+      if (c > peak) peak = c;
       const stopped = c <= entryPx * (1 - STOP);
       if (stopped) coolUntil = bars + COOLDOWN;
-      if (stopped || z >= Z_OUT || barsIn >= HOLD) {
+      if (stopped || (peak >= entryPx * (1 + ARM) && c < peak * (1 - TRAIL))) {
         return [{ side: 'sell', symbol: sym, qty: held.qty, max_slippage_bps: MAX_SLIPPAGE_BPS }];
       }
       return [];
@@ -87,7 +88,7 @@ await runBars({
     const notional = spend < state.cash ? spend : state.cash;
     if (notional < BigInt(state.hello.fees.min_notional_quote_units)) return [];
     entries++;
-    barsIn = 0;
+    peak = c;
     return [{ side: 'buy', symbol: sym, notional_quote_units: notional, max_slippage_bps: MAX_SLIPPAGE_BPS }];
   },
 });
